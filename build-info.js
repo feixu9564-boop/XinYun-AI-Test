@@ -1,2 +1,2 @@
 // Build stamps the source revision into dist; local source is explicitly unversioned.
-export const BUILD={version:'0.6.4-rc',commit:'0dd81127a15e4517947f5834def81df01e863cf1'};
+export const BUILD={version:'0.6.4-rc',commit:'b842f7a15c1c5bb4d9857c01b0ee79a0e72761ac'};
