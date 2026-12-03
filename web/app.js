@@ -12,7 +12,7 @@ const records=new LocalRecords(storage);
 const labels={realigned:'已重新对准：上一段已作废，从 45 秒重新采样',analysis_error:'信号分析发生异常，本次未能生成可信结果；请导出日志',invalid_result:'算法返回了无效结果，已禁止显示心率',aligning:'请保持单人正脸稳定至少 1.5 秒',aligned:'已对准，准备测量',measuring:'正在测量，请保持静止',measurement_complete:'45 秒有效采样完成',alignment_timeout:'8 秒内未恢复有效采样，请重新对准后重测',session_timeout:'对准等待超过 120 秒，请检查帧率和光线后重测',video_frame_stalled:'视频帧停止更新，请使用 Safari 并保持预览可见后重试',model_timeout:'人脸模型处理超时，请停止后重试；仍失败请导出诊断日志',model_result_timeout:'模型未返回检测结果，请导出诊断日志',no_face:'未检测到人脸',multiple_faces:'请保持单人画面',face_out_of_frame:'请将完整面部移入画面',face_distance:'请调整距离，让面部居中',face_pose:'请正对镜头，不要侧头',invalid_landmarks:'人脸定位异常',insufficient_roi_pixels:'有效皮肤区域不足，请调整光照或移除遮挡',unstable_roi:'面部区域不稳定',invalid_face_roi:'人脸区域不可用',exposure:'光线过暗或过曝',excessive_motion:'运动过大，请固定手机并保持静止',illumination_variation:'光照变化过大',no_chromatic_pulse_evidence:'颜色比例保持恒定，无法提取颜色脉搏信号',diffuse_spectrum:'信号频谱分散',harmonic_ambiguity:'存在谐波歧义，无法可靠测量',competing_periodicity:'存在多个竞争周期，无法可靠测量',algorithm_disagreement:'POS 与 CHROM 结果不一致',pos_chrom_disagreement:'POS 与 CHROM 主频相差超过 5 BPM，无法可靠测量',high_spectral_entropy:'频谱能量过于分散，无法可靠测量',too_many_invalid_frames:'无效帧占比超过 15%，无法可靠测量',low_fps:'有效帧率不足，需至少 12 FPS',sampling_gap:'摄像头采样中断',window_too_short:'连续采样不足 15 秒',insufficient_samples:'等待有效采样',constant_waveform:'未检测到变化信号',no_in_band_signal:'没有有效心率频带信号',accepted_experimental:'通过实验性质量门；准确性尚未真人验证',user_stop:'已停止，摄像头已关闭',restart:'正在重新测量',page_hidden:'页面进入后台，摄像头已关闭；返回后请重新开始',page_exit:'页面离开，摄像头已关闭',camera_ended:'摄像头断开，请重新开始',camera_muted:'摄像头被系统暂停，请重新开始',frame_timeout:'视频或人脸模型长时间无响应',time_limit:'已达到 120 秒，摄像头已关闭',model_error:'人脸模型运行失败，请重试或更换浏览器',camera_permission_denied:'摄像头权限被拒绝，请在 Safari 网站设置中允许摄像头后重试',camera_not_found:'没有可用摄像头',camera_busy:'摄像头不可用或被其他程序占用',insecure_context:'需要 HTTPS 或本机 localhost',model_missing:'本地人脸模型文件缺失',startup_timeout:'启动超时，请检查权限与模型加载后重试',unsupported_camera:'浏览器不支持摄像头，请使用 Safari 或 Chrome',wrong_camera:'浏览器选中了后置摄像头，已停止；请检查前置摄像头是否可用',storage_limit:'本地记录已达到上限，请先导出并清空',clock_changed:'系统时钟发生变化，本次测量已停止'};
 let running=false,starting=false,token=0,stream=null,mesh=null,pump=null,timer=0,startTimer=0;
 let diagnosticCapture=null;
-let measurement=null,lastTelemetry=-1,roiSamples=0,lastOutcome=null;
+let measurement=null,lastTelemetry=-1,roiSamples=0,lastOutcome=null,measuredFrames={total:0,invalid:0};
 let session=null,lastSession=null,samples=[],previous=null,pendingTime=0,lastFrame=0,resultCount=0,faceFrames=0,lastSampleReason='';
 const iso=t=>new Date(t).toISOString();
 function nowSession(){return session.wall+(performance.now()/1000-session.mono)*1000;}
@@ -31,7 +31,7 @@ function append(row){records.add(row);if(!running)showRecords();}
 function recordWindow(end,partial=false,stopReason=''){
   // Final estimate uses the same 16-second algorithm window as v0.5.1.
   const selected=samples.filter(s=>s.t>=end-16&&s.t<=end);
-  let result;try{result=analyze(selected,{diagnostics:!!diagnosticCapture,frames:{invalid:Math.max(0,resultCount-roiSamples),total:resultCount}});}catch{result={reliable:false,bpm:null,pos:null,chrom:null,score:0,reason:'analysis_error'};}
+  let result;try{result=analyze(selected,{diagnostics:!!diagnosticCapture,frames:{invalid:measuredFrames.invalid,total:measuredFrames.total}});}catch{result={reliable:false,bpm:null,pos:null,chrom:null,score:0,reason:'analysis_error'};}
   if(result.reliable&&![result.bpm,result.pos,result.chrom,result.score].every(Number.isFinite))result={reliable:false,bpm:null,pos:null,chrom:null,score:0,reason:'invalid_result'};
   const analysisReason=result.reason;
   if(partial)result={...result,reliable:false,bpm:null,pos:null,chrom:null,score:0,reason:stopReason||'window_too_short'};
@@ -52,7 +52,7 @@ function updateMeasurement(){
   if(interruption)$('interruption').textContent=`${paused?'中断':'已重新开始'}：剩余 ${interruption.countdown} 秒时${reasonText(interruption.reason)}；上一段 ${interruption.effective.toFixed(1)} 秒已作废，不会拼接。`;
 }
 function measurementEvent(event,t){
-  if(event.clear){diagnosticCapture?.event('clear',t,{reason:measurement.reason});samples=[];previous=null;session.measurementAt='';}
+  if(event.clear){diagnosticCapture?.event('clear',t,{reason:measurement.reason});samples=[];previous=null;session.measurementAt='';measuredFrames={total:0,invalid:0};}
   if(event.paused||event.reset){
     const i=event.interruption;
     append({...base(event.paused?'measurement_pause':'measurement_reset'),status:event.paused?'paused':'reacquired',reason:i.reason,fps:i.fps,paused_at:iso(session.wall+(i.at-session.mono)*1000),reset_at:event.reset?iso(session.wall+(t-session.mono)*1000):'',countdown_before_reset:i.countdown,previous_effective_seconds:i.effective,previous_valid_samples:i.valid_samples});
@@ -112,7 +112,7 @@ function onResults(result,id){
   if(!immediate)roiSamples++;
   measurementEvent(event,pendingTime);
   diagnosticCapture?.add(sample,immediate,measurement.phase);
-  if(measurement.phase==='measuring'||measurement.phase==='complete')samples.push(sample);
+  if(measurement.phase==='measuring'||measurement.phase==='complete'){samples.push(sample);measuredFrames.total++;if(immediate)measuredFrames.invalid++;} // v0.6.5-rc: invalid-frame ratio counts the measuring phase only, not alignment
   while(samples.length&&pendingTime-samples[0].t>16.1)samples.shift();
   $('face').textContent=immediate?reasonText(immediate):'已定位单人面部';
   if(event.paused||event.reset||event.started||event.aligned||event.complete)updateMeasurement();
@@ -146,7 +146,7 @@ async function start(){
   const subject=$('subject').value.trim();if(!validateSubject(subject)){$('status').textContent='匿名编号须为 1–32 位字母、数字、下划线或短横线';return;}
   if(!$('consent').checked){$('status').textContent='请先确认自愿成年参与及知情同意';return;}
   if(records.readFailed||records.rows.length>=5000){$('status').textContent='请先导出并清空本地记录，再开始测量';return;}
-  document.body.classList.remove('results','completed');$('result-details').hidden=true;$('result-version').textContent='';lastOutcome=null;measurement=new Measurement();roiSamples=0;lastTelemetry=-1;updateMeasurement();starting=true;resultCount=0;faceFrames=0;lastSampleReason='';const id=++token;session={id:crypto.randomUUID(),subject,wall:Date.now(),mono:performance.now()/1000,camera:{}};
+  document.body.classList.remove('results','completed');$('result-details').hidden=true;$('result-version').textContent='';lastOutcome=null;measurement=new Measurement();roiSamples=0;measuredFrames={total:0,invalid:0};lastTelemetry=-1;updateMeasurement();starting=true;resultCount=0;faceFrames=0;lastSampleReason='';const id=++token;session={id:crypto.randomUUID(),subject,wall:Date.now(),mono:performance.now()/1000,camera:{}};
   diagnosticCapture=$('diagnostic-mode').checked?new DiagnosticCapture({appVersion:BUILD.version,commit:BUILD.commit,algorithmVersion:VERSION,sessionId:session.id,captureWidth:320,policy:POLICY,roiPolicy:{grid:[12,12],channelRange:[10,245],minRegionPixels:20,minPixels:80,minSkinRatio:.8,maxDisplacement:.012,maxMotion:3,exposureRange:[30,235]},samplingPolicy:measurement.policy}):null;
   $('diagnostic-mode').disabled=true;$('export-diagnostics').disabled=true;
   append({...base('session_start'),status:'starting',reason:''});$('start').disabled=true;$('reset').disabled=true;$('stop').disabled=false;$('subject').disabled=true;$('consent').disabled=true;

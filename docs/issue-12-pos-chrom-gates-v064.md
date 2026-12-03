@@ -35,3 +35,6 @@
 1. `npm test`（含新增 `tests/gates-064.test.js`）、`pytest tests -q`、`python scripts/check-mobile-parity.py`（JS/Python 熵一致到 1e-9）。
 2. 真机（iPhone Safari / 微信）：开诊断模式跑 45 s，同时指夹对照；导出后检查 `pos/chrom_spectral_entropy`、`pos_chrom_bpm_diff`、`invalid_frame_ratio`，确认熵门是否与真实竞争峰相关，再决定是否调阈值。
 3. 回放：`node scripts/replay-diagnostics.mjs <诊断json> out.json`，对比熵与主峰/次峰。
+
+## 后续修改（未发版，待测试）
+- `web/app.js`：`invalid_frame_ratio` 的分母/分子改为只统计 `measuring/complete` 阶段的帧（`measuredFrames`），对准阶段不再计入；暂停/重置（`event.clear`）与重新开始时清零。`analyze` 的接口与阈值（15%）不变。
