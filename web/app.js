@@ -67,7 +67,9 @@ function renderFinal(row){
   const completed=row.stop_reason==='measurement_complete';document.body.classList.toggle('completed',completed);
   $('result-title').textContent=reliable?'测量完成 · 实验性心率':completed?'45 秒采样完成 · 未得到可靠心率':'测量已结束 · 未得到可靠心率';
   $('state').textContent=reliable?'实验性结果，非医疗用途':'本次测量失败';
-  if(!reliable)$('status').textContent=`失败原因：${reasonText(row.reason)}。未输出心率数字；请导出日志。`;
+  if(!reliable){ // Reference only: POS and CHROM peaks agree within the policy limit, but a quality gate rejected the window. Not stored as bpm.
+    const pp=Number(row.pos_peak_bpm),cp=Number(row.chrom_peak_bpm),cand=row.pos_peak_bpm!=null&&row.chrom_peak_bpm!=null&&Number.isFinite(pp)&&Number.isFinite(cp)&&Math.abs(pp-cp)<=POLICY.maxPosChromDiffBpm?(pp+cp)/2:null;
+    $('status').textContent=`失败原因：${reasonText(row.reason)}。未输出心率数字；请导出日志。`+(cand===null?'':`候选心率 ${cand.toFixed(0)} BPM（未通过质量门，仅供参考，未验证，可能是错误的）。`);}
   if(completed){$('countdown').textContent='0';$('progress').value=45;}
   $('result-details').hidden=false;
   $('result-details').textContent=`连续有效采样 ${Number(row.effective_seconds||0).toFixed(2)} 秒 · ${Number(row.fps||0).toFixed(1)} FPS · 有效 ROI 帧 ${row.roi_samples||0} / 无效帧 ${row.invalid_frames||0} · 重置 ${row.alignment_resets||0} 次`;
